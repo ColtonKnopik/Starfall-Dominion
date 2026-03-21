@@ -6,7 +6,7 @@ name: Build and deploy Node.js app to Azure Web App - Starfall-Dominion
 on:
   push:
     branches:
-      - Assignment3
+      - main
   workflow_dispatch:
 
 jobs:

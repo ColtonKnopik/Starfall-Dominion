@@ -6,7 +6,7 @@ name: Build and deploy ASP.Net Core app to Azure Web App - starfall-dominion-api
 on:
   push:
     branches:
-      - Assignment3
+      - main
   workflow_dispatch:
 
 jobs:
