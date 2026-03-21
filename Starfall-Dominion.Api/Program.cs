@@ -1,9 +1,12 @@
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using MapAPI.BackgroundServices;
 using MapAPI.Data;
 using MapAPI.Services;
 using MapAPI.Models;
-using Azure.Identity;
-using Microsoft.Data.SqlClient;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,26 +14,16 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-// Configure DbContext
+// Configure DbContext — SQLite for dev, SQL Server for production
 builder.Services.AddDbContext<MapDbContext>(options =>
 {
-    var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
-    var useManagedIdentity = builder.Configuration.GetValue<bool>("UseManagedIdentity");
-
-    if (useManagedIdentity && !builder.Environment.IsDevelopment())
+    if (builder.Environment.IsDevelopment())
     {
-        options.UseSqlServer(connectionString, sqlOptions =>
-        {
-            // Retry logic for transient connection failures (cold starts)
-            sqlOptions.EnableRetryOnFailure(
-                maxRetryCount: 5,
-                maxRetryDelay: TimeSpan.FromSeconds(30),
-                errorNumbersToAdd: null
-            );
-        });
+        options.UseSqlite("Data Source=starfall-dev.db");
     }
     else
     {
+        var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
         options.UseSqlServer(connectionString, sqlOptions =>
         {
             sqlOptions.EnableRetryOnFailure(
@@ -42,8 +35,49 @@ builder.Services.AddDbContext<MapDbContext>(options =>
     }
 });
 
+// Configure ASP.NET Core Identity
+builder.Services.AddIdentity<AppUser, IdentityRole>(options =>
+{
+    options.Password.RequireDigit = true;
+    options.Password.RequireLowercase = true;
+    options.Password.RequireUppercase = true;
+    options.Password.RequiredLength = 8;
+    options.Password.RequireNonAlphanumeric = false;
+    options.User.RequireUniqueEmail = true;
+    // Email not verified for MVP
+    options.SignIn.RequireConfirmedEmail = false;
+})
+.AddEntityFrameworkStores<MapDbContext>()
+.AddDefaultTokenProviders();
+
+// Configure JWT Authentication
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+})
+.AddJwtBearer(options =>
+{
+    options.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidateAudience = true,
+        ValidateLifetime = true,
+        ValidateIssuerSigningKey = true,
+        ValidIssuer = builder.Configuration["Jwt:Issuer"],
+        ValidAudience = builder.Configuration["Jwt:Audience"],
+        IssuerSigningKey = new SymmetricSecurityKey(
+            Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"] ?? "dev-only-secret-key-that-is-long-enough-32bytes!"))
+    };
+});
+
+builder.Services.AddAuthorization();
+
 // Register game logic service
 builder.Services.AddScoped<IGameLogicService, GameLogicService>();
+
+// Register turn timeout background service
+builder.Services.AddHostedService<TurnTimeoutService>();
 
 var allowedOrigins = builder.Configuration.GetSection("AllowedOrigins").Get<string[]>()
     ?? new[] { "http://localhost:3000", "http://localhost:24678" };
@@ -127,6 +161,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors("AllowFrontend");
 app.UseHttpsRedirection();
+app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
 
